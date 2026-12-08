@@ -14,9 +14,11 @@ import { instanceIndex } from '../core/IndexNode.js';
 
 import { InstancedBufferAttribute } from '../../core/InstancedBufferAttribute.js';
 import { DataTexture } from '../../textures/DataTexture.js';
+import { Matrix4 } from '../../math/Matrix4.js';
 import { RGBAFormat, FloatType } from '../../constants.js';
 
 const _skeletonsUpdated = /*@__PURE__*/ new WeakMap();
+const _bindMatricesInverse = /*@__PURE__*/ new WeakMap();
 
 /**
  * Creates an accessor for bone matrices stored in a bone texture.
@@ -239,12 +241,39 @@ export const skinning = /*@__PURE__*/ Fn( ( [ skinnedMesh ], builder ) => {
 	const bindMatrixInverseNode = reference( 'bindMatrixInverse', 'mat4' );
 	const boneMatricesNode = getBoneMatricesNode( builder, skinnedMesh.skeleton );
 	const needsPreviousData = builder.needsPreviousData();
+	const previousBindMatrixInverseNode = needsPreviousData ? uniform( new Matrix4() ) : null;
 
 	OnObjectUpdate( ( { object, frameId } ) => {
 
 		const skeleton = object.skeleton;
 
-		if ( needsPreviousData ) setupPreviousBoneData( skeleton );
+		if ( needsPreviousData ) {
+
+			setupPreviousBoneData( skeleton );
+
+			// In attached bind mode bindMatrixInverse follows the mesh, so the
+			// previous skinned position needs the value of the previous frame.
+
+			let data = _bindMatricesInverse.get( object );
+
+			if ( data === undefined ) {
+
+				data = { frameId, previous: new Matrix4().copy( object.bindMatrixInverse ), current: new Matrix4().copy( object.bindMatrixInverse ) };
+
+				_bindMatricesInverse.set( object, data );
+
+			} else if ( data.frameId !== frameId ) {
+
+				data.frameId = frameId;
+
+				data.previous.copy( data.current );
+				data.current.copy( object.bindMatrixInverse );
+
+			}
+
+			previousBindMatrixInverseNode.value.copy( data.previous );
+
+		}
 
 		if ( _skeletonsUpdated.get( skeleton ) !== frameId ) {
 
@@ -271,7 +300,7 @@ export const skinning = /*@__PURE__*/ Fn( ( [ skinnedMesh ], builder ) => {
 	if ( needsPreviousData ) {
 
 		const previousBoneMatricesNode = getPreviousBoneMatricesNode( builder, skinnedMesh.skeleton );
-		const previousSkinnedPosition = getSkinnedPosition( previousBoneMatricesNode, positionPrevious, bindMatrixNode, bindMatrixInverseNode, skinIndexNode, skinWeightNode );
+		const previousSkinnedPosition = getSkinnedPosition( previousBoneMatricesNode, positionPrevious, bindMatrixNode, previousBindMatrixInverseNode, skinIndexNode, skinWeightNode );
 
 		positionPrevious.assign( previousSkinnedPosition );
 
